@@ -57,11 +57,13 @@ def _target_hash(target_root: Path, file_path: str) -> str:
 
 def _quality_manifest(file_path: str, target_root: Path) -> str:
     source_url = _source_url(target_root / file_path)
+    commit = os.getenv("HF_AGENT_REVIEW_HEAD_SHA", "")
     return (
         "source:\n"
         f"  url: {source_url}\n"
         "translation:\n"
         f"  file_path: {file_path}\n"
+        f"  commit_sha: {commit}\n"
     )
 
 

@@ -90,7 +90,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.KREW_BOT_TOKEN }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_MODEL: gpt-5-nano
+      OPENAI_MODEL: ${{ vars.REPAIR_MODEL || 'gpt-5.4-mini' }}
       SEO_RUBRIC_OPENAI_REQUIRED: "1"
       QUALITY_LLM_JUDGE_PROVIDER: ${{ vars.QUALITY_LLM_JUDGE_PROVIDER || 'openai' }}
       LLM_JUDGE_MODEL: ${{ vars.LLM_JUDGE_MODEL || 'gpt-5.6-luna' }}
@@ -142,6 +142,16 @@ jobs:
             --report "../results/seo.md" \
             --result-json "../results/seo.json"
           exit 0
+
+      - name: Pin source before feedback
+        working-directory: workflow
+        env:
+          HF_AGENT_REVIEW_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          QUALITY_LLM_JUDGE_PROVIDER: "off"
+        run: |
+          mkdir -p ../before
+          python scripts/hf_agent/run_skill_review.py --skill quality --file "$HF_INPUT_FILE_PATH" \
+            --target-root ../target --report ../before/quality.md --result-json ../before/quality.json || test -s ../before/quality-eval.json
 
       - name: Apply feedback
         id: apply
@@ -196,13 +206,21 @@ jobs:
         run: |
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git config user.name "github-actions[bot]"
+          python ../workflow/scripts/hf_agent/review_snapshot.py ../before "$RUNNER_TEMP" "$HF_INPUT_EXPECTED_HEAD_SHA"
           git add -- "$HF_INPUT_FILE_PATH"
           if [ "${{ steps.apply.outputs.intent }}" = "metadata" ]; then
             git commit -m "🔧 Apply SEO metadata suggestion"
           else
             git commit -m "🐛 Address PR feedback"
           fi
+          test "$(git rev-parse HEAD^)" = "$HF_INPUT_EXPECTED_HEAD_SHA"
           git push origin "HEAD:$HF_INPUT_BRANCH"
+          for delay in 1 2 4 8; do
+            current=$(gh api "repos/$TARGET_REPO/pulls/$HF_INPUT_PR_NUMBER" --jq .head.sha)
+            if [ "$current" = "$(git rev-parse HEAD)" ]; then break; fi
+            sleep "$delay"
+          done
+          test "$current" = "$(git rev-parse HEAD)"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Report the disposition

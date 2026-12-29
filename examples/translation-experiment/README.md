@@ -115,3 +115,22 @@ python3 -m pytest tests/test_translation_experiment.py -q
 ```
 
 테스트는 임시 Git 저장소와 가짜 GitHub 응답을 사용한다. 실제 모델 호출, 원격 push, PR 생성, 댓글 작성은 없다.
+
+## KREW 번역 후보 검증
+
+운영 중인 TRANSLATION_MODEL과 별도로 모델을 비교합니다. REPAIR_MODEL은
+SEO 및 자동 교정, LLM_JUDGE_MODEL은 MQM 검수에 사용합니다. 모델별로 짧은
+요청으로 접근 및 출력 한도를 확인한 뒤 동일한 원문과 프롬프트로 15편을 두 번씩
+번역합니다. 순차 실행하고 429 시 Retry-After를 기록합니다. 원문과 프롬프트의
+SHA-256을 보관하고, 후보 이름을 숨긴 상태에서 한국어 검토자가 판정합니다.
+
+각 결과는 JSON 배열의 원소로 저장합니다. 예시 한 행은 다음과 같습니다.
+
+    {"document":"a1","category":"short","repeat":1,"arm":"mini","actual_model":"gpt-5.4-mini","source_sha256":"원문 해시","prompt_sha256":"프롬프트 해시","approved":true,"critical":0,"omissions":0,"translation_usd":0.04,"review_usd":0.02,"retry_usd":0}
+
+category는 short, long, code-table, multilingual, numeric 다섯 종류를 포함합니다.
+재시도 비용에 재번역과 재검수를 포함합니다. 저장소 루트에서
+python scripts/translation_trial_gate.py reviews.json baseline mini 로 비교합니다.
+nano도 별도로 비교합니다. 중대 오류와 누락 0건, 승인율 유지, 승인 건당 비용
+20% 이상 절감 시에만 5건 시험 후 25%, 100%로 확대합니다. 치명 오류가
+발생하면 TRANSLATION_MODEL을 이전 값으로 복원합니다. 판정 도구는 게시하지 않습니다.

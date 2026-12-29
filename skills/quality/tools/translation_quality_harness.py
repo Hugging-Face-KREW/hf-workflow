@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import time
 import html
 import json
 import math
@@ -648,11 +649,20 @@ def extract_html_main_text(raw_html: str) -> str:
         lines = [re.sub(r"[ \t]+", " ", line).strip() for line in fragment.splitlines()]
         return "\n".join(line for line in lines if line)
 
-    candidates = [fragment_to_text(raw_html)]
-    for tag in ["main", "article"]:
-        for match in re.finditer(rf"<{tag}\b[^>]*>(.*?)</{tag}>", raw_html, flags=re.IGNORECASE | re.DOTALL):
-            candidates.append(fragment_to_text(match.group(1)))
-    return max(candidates, key=len)
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(raw_html, "html.parser")
+    root = soup.find("article") or soup.find("main") or soup
+    for node in root.select("nav, footer, [role=navigation], .toc, #toc, .comments, #comments, .related-posts"):
+        node.decompose()
+    for anchor in root.select("a[href]"):
+        anchor.replace_with(f"[{anchor.get_text()}]({anchor['href']})")
+    for row in root.select("tr"):
+        row.replace_with("\n| " + " | ".join(cell.get_text(strip=True) for cell in row.select("th,td")) + " |\n")
+    for block in root.select("p, h1, h2, h3, h4, h5, h6, figcaption, li, pre"):
+        block.insert_before("\n\n")
+        block.insert_after("\n\n")
+    return "\n\n".join(fragment_to_text(str(root)).splitlines())
 
 
 def fetch_source_document(source_url: str, manifest: dict[str, str]) -> FetchedSource | None:
@@ -962,6 +972,42 @@ def align_segments(source: MarkdownDoc, target: MarkdownDoc) -> list[dict[str, s
             }
         )
     return alignments
+
+
+
+def validate_review_spans(issues: list[Issue], source: MarkdownDoc, target: MarkdownDoc) -> None:
+    """Keep exact Markdown spans and ignore code and source-language examples."""
+    _, body, _ = parse_code_blocks(target.body)
+    for number, line in enumerate(body.splitlines(), 1):
+        prose = re.sub(r"`[^`]*`", " ", line)
+        for match in re.finditer(r"(?<![가-힣])(관리|지침|논문|지침서|지시문|계획|모델|데이터|결과|번역|기능|문서|정보|설정|사용자|요청|감사)(?:\]\((?:[^()]|\([^()]*\))*\)|\*\*)?([을를와과])(?=\s|[.,!?]|$)", prose):
+            word, particle = match.groups()
+            batchim = (ord(word[-1]) - ord("가")) % 28
+            pair = "을를" if particle in "을를" else "과와"
+            expected = pair[0 if batchim else 1]
+            if particle != expected:
+                issue(issues, "fluency", "minor", "Incorrect Korean particle after a noun.",
+                      segment_id=f"body:{number}", target_span=match[0],
+                      suggested_fix=match[0][:-1] + expected)
+        for token in re.findall(r"[А-Яа-яЁё]{3,}", prose):
+            if token not in source.body and re.search("[가-힣]", prose):
+                issue(issues, "fluency", "minor", "Unexpected Cyrillic text in Korean prose.",
+                      segment_id=f"body:{number}", target_span=token)
+
+    if len(source.segments) != len(target.segments):
+        return
+    for pair in align_segments(source, target):
+        if pair["source_kind"] != pair["target_kind"]:
+            continue
+        src, dst = pair["source_text"], pair["target_text"]
+        if re.search(r"\b1/300\b", src) and re.search(r"(?<![/\d])300\s*배", dst) and "300분의 1" not in dst:
+            issue(issues, "accuracy", "major", "Check inverted ratio.",
+                  segment_id=pair["target_id"], source_span="1/300", target_span=dst,
+                  suggested_fix="Verify the numerator and denominator against the source.")
+        if re.search(r"\bcontinued pretraining\b", src, re.I) and "파인튜닝" in dst and "사전 학습" not in dst and "사전학습" not in dst and not re.search("fine.tun", src, re.I):
+            issue(issues, "accuracy", "major", "Continued pretraining translated as fine-tuning.",
+                  segment_id=pair["target_id"], source_span=src, target_span=dst,
+                  suggested_fix="추가 사전 학습")
 
 
 def validate_segment_coverage(
@@ -1357,7 +1403,9 @@ def validate_modal_strength(
         target_text = str(alignment["target_text"])
         normalized_target = normalize_lookup_text(target_text)
         for source_term, expected_targets in policy.modal_terms.items():
-            if source_term not in source_text:
+            if alignment["source_kind"] != alignment["target_kind"]:
+                continue
+            if not re.search(r"(?<!\w)" + re.escape(source_term) + r"(?!\w)", source_text):
                 continue
             if source_term == "not always":
                 valid = all(term in target_text for term in expected_targets)
@@ -3188,6 +3236,7 @@ def validate_documents(
                     reason="In-page navigation is generated from the heading/anchor structure, so a level mismatch breaks the generated hierarchy.",
                 )
 
+            validate_review_spans(issues, source, target)
             validate_segment_coverage(issues, source, target, gate_policy)
             metrics = evaluate_metrics(source, target, metric_settings)
             validate_metric_thresholds(issues, metrics, metric_settings)
@@ -3361,6 +3410,8 @@ def validate_documents(
             "source_format": source_format or ("markdown" if source else ""),
             "source_hash": source.source_hash if source else "",
             "expected_source_hash": expected_source_hash,
+            "reviewed_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "target_blob_sha": hashlib.sha1(f"blob {len(target.raw.encode())}\0".encode() + target.raw.encode()).hexdigest(),
             "target_hash": target.source_hash,
             "target_commit_sha": target_commit_sha,
             "source_available": source is not None,
@@ -3577,6 +3628,7 @@ def build_report(
     manifest_path: Path,
     target_root: Path,
     *,
+    snapshot_path: Path | None = None,
     source_path: Path | None = None,
     target_path_override: Path | None = None,
     glossary_paths: list[Path] | None = None,
@@ -3612,6 +3664,9 @@ def build_report(
         fetched_source = fetch_source_document(manifest["source.url"], manifest)
         if fetched_source is not None:
             source_doc = markdown_doc(fetched_source.text)
+            if snapshot_path:
+                snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+                snapshot_path.write_bytes(fetched_source.text.encode())
             source_format = fetched_source.source_format
             source_path_label = fetched_source.source_path
 
@@ -3733,6 +3788,7 @@ def main(argv: list[str] | None = None) -> int:
         manifest_path,
         target_root,
         source_path=source_path,
+        snapshot_path=Path(args.output_json).with_name("quality-source.snapshot"),
         target_path_override=target_path,
         glossary_paths=glossary_paths,
         translation_memory_path=translation_memory_path,

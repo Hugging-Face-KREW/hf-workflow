@@ -12,7 +12,7 @@ import re
 from typing import Any, Callable
 
 
-DEFAULT_MODEL = "gpt-5-nano"
+DEFAULT_MODEL = "gpt-5.4-mini"
 OPENAI_WARNING_PREFIX = "openai_unavailable:"
 
 

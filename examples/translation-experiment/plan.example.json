@@ -13,11 +13,33 @@
       "id": "baseline",
       "settings": {
         "translation_strategy": "whole",
-        "model": "REPLACE_WITH_AVAILABLE_MODEL",
+        "model": "gpt-5.6-luna",
         "backend": "fixed",
         "source_snapshot": "source.md",
         "review_and_repair": "existing-managed-loop",
-        "purpose": "First verify one complete PR lifecycle; add comparison arms afterwards"
+        "purpose": "Blind offline comparison on frozen input"
+      }
+    },
+    {
+      "id": "mini",
+      "settings": {
+        "translation_strategy": "whole",
+        "model": "gpt-5.4-mini",
+        "backend": "fixed",
+        "source_snapshot": "source.md",
+        "review_and_repair": "existing-managed-loop",
+        "purpose": "Blind offline comparison on frozen input"
+      }
+    },
+    {
+      "id": "nano",
+      "settings": {
+        "translation_strategy": "whole",
+        "model": "gpt-5.4-nano",
+        "backend": "fixed",
+        "source_snapshot": "source.md",
+        "review_and_repair": "existing-managed-loop",
+        "purpose": "Blind offline comparison on frozen input"
       }
     }
   ]

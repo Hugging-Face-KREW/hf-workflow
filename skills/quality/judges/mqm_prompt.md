@@ -131,3 +131,13 @@ Return strict JSON only:
   ]
 }
 ```
+
+Check source to target for omissions and target to source for unsupported claims,
+including the final sentence. Compare who did what to whom, dates and release
+conditions, negation, units, precision vs throughput and 1/300 vs 300 times.
+Match multilingual table rows by language and model ID. Preserve code, API
+paths and intentional foreign examples. Flag unrelated script intrusions,
+duplicated thanks, wrong Korean particles after Markdown labels, and continued
+pretraining mistranslated as fine-tuning (추가 사전 학습). Distinguish weather
+forecasts from observations. Only cite evidence within the paired segment.
+Never infer an omission from an unrelated heading. Propose a minimal replacement.
