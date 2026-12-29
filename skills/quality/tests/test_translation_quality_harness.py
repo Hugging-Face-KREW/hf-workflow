@@ -1564,6 +1564,7 @@ def test_mqm_response_format_uses_strict_json_schema() -> None:
         "fluency_score",
         "technical_score",
         "terminology_review",
+        "sentence_checks",
         "errors",
     }
 
@@ -1631,6 +1632,11 @@ def test_openai_mqm_judge_runs_cache_misses_with_bounded_concurrency(
                     "fluency_score": 1.0,
                     "technical_score": 1.0,
                     "terminology_review": no_unregistered_terms(),
+                    "sentence_checks": [
+                        {"id": unit["id"], "coverage": "complete", "actor": "preserved",
+                         "evidence": task["target_text"], "reason": ""}
+                        for unit in task["source_units"]
+                    ],
                     "errors": [],
                 }
                 return types.SimpleNamespace(status="completed", output_text=json.dumps(output))
@@ -1825,6 +1831,11 @@ def test_openai_mqm_judge_reuses_cached_segments_without_api_key(tmp_path: Path)
             {
                 cache_key: {
                     "segment_id": first_alignment["target_id"],
+                    "sentence_checks": [
+                        {"id": unit["id"], "coverage": "complete", "actor": "preserved",
+                         "evidence": first_alignment["target_text"], "reason": ""}
+                        for unit in json.loads(openai_mqm_task(first_alignment))["source_units"]
+                    ],
                     "adequacy_score": 1.0,
                     "fluency_score": 1.0,
                     "technical_score": 1.0,

@@ -68,6 +68,7 @@ DEFAULT_GATES_CONFIG_PATH = QUALITY_ROOT / "configs" / "gates.yml"
 MQM_CATEGORIES = {"accuracy", "terminology", "technical", "fluency", "style_locale", "formatting"}
 SEVERITIES = {"neutral", "minor", "major", "critical"}
 MQM_RESULT_FIELDS = {
+    "sentence_checks",
     "segment_id",
     "adequacy_score",
     "fluency_score",
@@ -2446,6 +2447,12 @@ def normalize_mqm_result(
     if not isinstance(raw, dict):
         warnings.append(f"Skipped non-object MQM result for segment {expected_segment_id}.")
         return None
+    if "sentence_checks" in raw:
+        try:
+            sentence_findings(raw["sentence_checks"], source_text, target_text)
+        except ValueError as exc:
+            warnings.append(f"Incomplete sentence review for {expected_segment_id}: {exc}")
+            return None
     unexpected_fields = sorted(set(raw) - MQM_RESULT_FIELDS)
     if unexpected_fields:
         warnings.append(f"Skipped MQM result for segment {expected_segment_id}: unexpected fields {unexpected_fields}.")
@@ -2534,6 +2541,7 @@ def normalize_mqm_result(
         "fluency_score": fluency_score,
         "technical_score": technical_score,
         "terminology_review": terminology_review,
+        **({"sentence_checks": raw["sentence_checks"]} if "sentence_checks" in raw else {}),
         "errors": errors,
     }
 
@@ -2606,9 +2614,65 @@ def run_fixture_mqm_judge(
     return results
 
 
+def source_units(text: str) -> list[dict[str, object]]:
+    """Index sentences without splitting decimals, common abbreviations or inline code."""
+    boundary = re.compile(r'`[^`]*`|https?://\S+|\b(?:e\.g|i\.e|Dr|Mr|Mrs|Ms|Prof|vs|etc|[A-Z])\.|[.!?。！？]+[”’"）)]*(?=\s|$)')
+    units = []
+    start = 0
+    for match in boundary.finditer(text):
+        if match[0][0] in ".!?。！？":
+            units.append(text[start:match.end()].strip())
+            start = match.end()
+    if text[start:].strip():
+        units.append(text[start:].strip())
+    return [{"id": index, "text": unit} for index, unit in enumerate(units, 1)]
+
+
+def sentence_findings(checks: object, source: str, target: str) -> list[dict[str, str]]:
+    units = source_units(source)
+    if not isinstance(checks, list) or len(checks) != len(units):
+        raise ValueError("incomplete sentence checks")
+    findings = []
+    seen = set()
+    for check in checks:
+        if not isinstance(check, dict) or set(check) != {"id", "coverage", "actor", "evidence", "reason"}:
+            raise ValueError("invalid sentence check")
+        index = check["id"]
+        if type(index) is not int or not 1 <= index <= len(units) or index in seen:
+            raise ValueError("duplicate or unknown sentence ID")
+        seen.add(index)
+        coverage, actor = check["coverage"], check["actor"]
+        if coverage not in ("complete", "partial", "missing") or actor not in ("preserved", "changed", "not_applicable"):
+            raise ValueError(f"unresolved sentence {index}")
+        evidence, reason = check["evidence"], check["reason"]
+        if not isinstance(evidence, str) or not isinstance(reason, str):
+            raise ValueError("invalid sentence evidence")
+        if coverage == "missing":
+            if evidence or actor != "not_applicable":
+                raise ValueError("missing sentence cannot have target evidence or an actor")
+        elif not evidence.strip() or evidence not in target:
+            raise ValueError(f"unverified target quote for sentence {index}")
+        rules = []
+        if actor == "changed":
+            rules.append(("actor_changed", "원문과 번역의 행동 주체를 대조해 바로잡으세요."))
+        if coverage != "complete":
+            rules.append(("sentence_omission", "원문에서 빠진 내용을 해당 문맥에 복원하세요."))
+        if rules and not reason.strip():
+            raise ValueError("missing explanation for sentence finding")
+        for rule, fix in rules:
+            findings.append({
+                "category": "accuracy", "severity": "critical", "guide_rule": rule,
+                "guide_section": f"문장별 의미 대조 #{index}",
+                "source_span": str(units[index - 1]["text"]), "target_span": evidence,
+                "explanation": reason, "suggested_fix": fix,
+            })
+    return findings
+
+
 def openai_mqm_task(item: dict[str, str]) -> str:
     payload = {
         "segment_id": item.get("target_id") or item.get("source_id") or item.get("alignment_id"),
+        "source_units": source_units(str(item.get("source_text") or "")),
         "source_kind": item.get("source_kind"),
         "target_kind": item.get("target_kind"),
         "source_text": item.get("source_text"),
@@ -2622,6 +2686,7 @@ def openai_mqm_task(item: dict[str, str]) -> str:
             "terminology_review": (
                 "required object with status and every unregistered technical source/target term in this segment"
             ),
+            "sentence_checks": "Review every source_units ID once for coverage and actor identity.",
             "errors": "array of MQM errors; empty array if no actionable issue",
         },
     }
@@ -2655,7 +2720,7 @@ def run_openai_mqm_judge(
             str(item.get("target_hash") or ""),
         )
         cached = cache.get(cache_key)
-        if isinstance(cached, dict):
+        if isinstance(cached, dict) and "sentence_checks" in cached:
             normalized = normalize_mqm_result(
                 cached,
                 target_id,
@@ -2717,6 +2782,8 @@ def run_openai_mqm_judge(
                 item_warnings.append(f"OpenAI MQM judge returned empty output for segment {target_id}.")
                 return None, item_warnings
             raw = parse_json_object(output_text)
+            if "sentence_checks" not in raw:
+                raise ValueError("missing sentence_checks")
         except Exception as exc:
             item_warnings.append(f"OpenAI MQM judge failed for segment {target_id}: {exc}")
             return None, item_warnings
@@ -2831,6 +2898,12 @@ def evaluate_mqm_judge(
         results, cache_hits, cache_misses = run_openai_mqm_judge(alignment, config, warnings, glossary)
     else:
         warnings.append(f"MQM judge skipped: unknown provider `{provider}`.")
+    indexed = {row.get("target_id") or row.get("source_id") or row.get("alignment_id"): row for row in alignment}
+    for result in results:
+        if "sentence_checks" in result:
+            pair = indexed[result["segment_id"]]
+            findings = sentence_findings(result["sentence_checks"], pair["source_text"], pair["target_text"])
+            result["errors"] = [*result["errors"], *findings]
     return summarize_mqm_judge(
         enabled=enabled,
         provider=provider,
