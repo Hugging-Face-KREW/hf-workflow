@@ -101,6 +101,15 @@ failure because fidelity checks cannot run without it.
 MQM completion also requires an exact one-to-one match between aligned target
 segment IDs and judge result IDs. Missing, duplicate, or unknown IDs keep the
 report in `review_required` and are recorded as judge warnings.
+The OpenAI judge receives numbered source sentences within each aligned segment.
+Every ID needs a coverage and actor verdict with a verbatim translation quote
+(or empty evidence for a wholly missing sentence). Merged sentences can reuse
+a quote. A changed agent or lost factual content produces a critical accuracy
+finding (actor_changed or sentence_omission) and rejects the translation.
+Incomplete, uncertain, duplicate or ungrounded verdicts invalidate that segment
+and prevent auto_pass. These checks require the semantic judge and comparable
+Markdown. They do not establish cross-paragraph equivalence.
+
 Each MQM result must also include a structured review of technical terms that
 are not in the registered glossary. Failed terms require a linked terminology
 error, and multiple Korean renderings of the same source term produce a

@@ -82,6 +82,14 @@ class OpenAITranslationAdapter:
                 instructions=instructions,
                 input=prompt,
             )
+            usage = getattr(response, "usage", None)
+            print(
+                f"[translation-openai] stage={label} requested={model or self.model} "
+                f"actual={getattr(response, 'model', None)} "
+                f"input_tokens={getattr(usage, 'input_tokens', None)} "
+                f"output_tokens={getattr(usage, 'output_tokens', None)}",
+                flush=True,
+            )
             text = response.output_text.strip()
             if not text:
                 raise RuntimeError(f"OpenAI returned an empty {label} response.")

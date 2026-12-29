@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_MODEL: gpt-5-nano
+      OPENAI_MODEL: ${{ vars.REPAIR_MODEL || 'gpt-5.4-mini' }}
       SEO_RUBRIC_OPENAI_REQUIRED: "1"
       QUALITY_LLM_JUDGE_PROVIDER: ${{ vars.QUALITY_LLM_JUDGE_PROVIDER || 'openai' }}
       LLM_JUDGE_MODEL: ${{ vars.LLM_JUDGE_MODEL || 'gpt-5.6-luna' }}
@@ -311,7 +311,7 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.KREW_BOT_TOKEN }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_MODEL: gpt-5-nano
+      OPENAI_MODEL: ${{ vars.REPAIR_MODEL || 'gpt-5.4-mini' }}
       SEO_RUBRIC_OPENAI_REQUIRED: "1"
       QUALITY_LLM_JUDGE_PROVIDER: ${{ vars.QUALITY_LLM_JUDGE_PROVIDER || 'openai' }}
       LLM_JUDGE_MODEL: ${{ vars.LLM_JUDGE_MODEL || 'gpt-5.6-luna' }}
@@ -407,6 +407,18 @@ jobs:
               --result-json "${{ runner.temp }}/repair-$skill.json"
           done
 
+      - name: Compare repaired source with reviewed source
+        if: steps.apply.outputs.changed == 'true'
+        run: python workflow/scripts/hf_agent/review_snapshot.py results "$RUNNER_TEMP" "$HF_INPUT_HEAD_SHA"
+
+      - name: Upload source comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-diff-${{ inputs.head_sha }}
+          path: ${{ runner.temp }}/source.diff
+          if-no-files-found: ignore
+
       - name: Stop rejected repair
         if: ${{ always() && steps.verify.outcome == 'failure' }}
         run: |
@@ -420,9 +432,17 @@ jobs:
         run: |
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git config user.name "github-actions[bot]"
+          test "$(git diff --name-only)" = "$HF_INPUT_FILE_PATH"
           git add -- "$HF_INPUT_FILE_PATH"
           git commit -m "🐛 Repair failed PR gates"
+          test "$(git rev-parse HEAD^)" = "$HF_INPUT_HEAD_SHA"
           git push origin "HEAD:$HF_INPUT_BRANCH"
+          for delay in 1 2 4 8; do
+            current=$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/$HF_INPUT_TARGET_REPO/pulls/$HF_INPUT_PR_NUMBER" --jq .head.sha)
+            if [ "$current" = "$(git rev-parse HEAD)" ]; then break; fi
+            sleep "$delay"
+          done
+          test "$current" = "$(git rev-parse HEAD)"
 
   metadata_apply:
     name: HF Agent / Apply Metadata Suggestion
@@ -502,9 +522,17 @@ jobs:
         run: |
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git config user.name "github-actions[bot]"
+          test "$(git diff --name-only)" = "$HF_INPUT_FILE_PATH"
           git add -- "$HF_INPUT_FILE_PATH"
           git commit -m "🔧 Update SEO metadata"
+          test "$(git rev-parse HEAD^)" = "$HF_INPUT_HEAD_SHA"
           git push origin "HEAD:$HF_INPUT_BRANCH"
+          for delay in 1 2 4 8; do
+            current=$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/$HF_INPUT_TARGET_REPO/pulls/$HF_INPUT_PR_NUMBER" --jq .head.sha)
+            if [ "$current" = "$(git rev-parse HEAD)" ]; then break; fi
+            sleep "$delay"
+          done
+          test "$current" = "$(git rev-parse HEAD)"
 
   finalize:
     name: HF Agent / Finalize Lifecycle

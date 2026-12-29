@@ -198,6 +198,9 @@ def apply_model_response(
     if disposition == "actionable":
         if content == original:
             raise ValueError("Actionable feedback produced no change")
+        protected = r"(?ms)^~~~.*?^~~~|^```.*?^```|`[^`\n]+`|\]\([^)]+\)|https?://[^\s)]+"
+        if re.findall(protected, original) != re.findall(protected, content):
+            raise ValueError("Automatic repair changed code or link destinations")
         changed_lines = sum(
             line.startswith(("+ ", "- "))
             for line in difflib.ndiff(original.splitlines(), content.splitlines())
@@ -371,6 +374,7 @@ def call_openai(prompt: str, *, model: str, client: Any | None = None) -> str:
         model=model,
         text={"format": REPAIR_RESPONSE_FORMAT},
     )
+    print(f"[repair] requested={model} actual={getattr(response, 'model', None)}", flush=True)
     output = response.output_text.strip()
     if not output:
         raise RuntimeError("OpenAI returned an empty feedback response")
@@ -384,7 +388,7 @@ def main() -> int:
     parser.add_argument("--feedback", required=True)
     parser.add_argument("--result-json", type=Path, required=True)
     parser.add_argument("--max-changed-lines", type=int, default=200)
-    parser.add_argument("--model", default=os.getenv("OPENAI_MODEL", "gpt-5-nano"))
+    parser.add_argument("--model", default=os.getenv("OPENAI_MODEL", "gpt-5.4-mini"))
     parser.add_argument("--metadata-suggestion", type=Path)
     args = parser.parse_args()
     intent = "metadata" if is_metadata_apply_request(args.feedback) else "feedback"

@@ -597,8 +597,8 @@ def test_daily_workflow_publishes_reports_before_enforcing_target_pr_quality_gat
     assert upload_index < enforce_index
     assert "python scripts/enforce_quality_gate.py" in workflow
     assert '--enterprise-source "html"' in workflow
-    assert "LLM_JUDGE_MODEL: gpt-5.6-luna" in workflow
-    assert "OPENAI_MODEL: gpt-5.6-luna" in workflow
+    assert "LLM_JUDGE_MODEL: ${{ vars.LLM_JUDGE_MODEL || 'gpt-5.6-luna' }}" in workflow
+    assert "OPENAI_MODEL: ${{ vars.TRANSLATION_MODEL || 'gpt-5.6-luna' }}" in workflow
     assert "QUALITY_LLM_JUDGE_MAX_CONCURRENCY: ${{ vars.QUALITY_LLM_JUDGE_MAX_CONCURRENCY || '4' }}" in workflow
     gate_script = (Path(__file__).resolve().parents[2] / "scripts" / "enforce_quality_gate.py").read_text(
         encoding="utf-8"
